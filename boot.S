@@ -2,8 +2,19 @@
 .section .multiboot
 .align 4
 .long 0x1BADB002                    /* magic */
-.long 0x00000000                    /* flags */
-.long -(0x1BADB002 + 0x00000000)   /* checksum */
+.long 0x00000002                    /* flags */
+.long -(0x1BADB002 + 0x00000002)   /* checksum */
+
+.section .data
+.align 4
+.global multiboot_magic
+.global multiboot_info_ptr
+
+multiboot_magic:
+    .long 0
+
+multiboot_info_ptr:
+    .long 0
 
 .section .bss
 .align 16
@@ -18,6 +29,9 @@ stack_top:
 start:
     cli                             /* disable interrupts */
     mov $stack_top, %esp           /* set up stack */
+
+    mov %eax, multiboot_magic
+    mov %ebx, multiboot_info_ptr
     
     /* Clear BSS section */
     mov $__bss_start, %edi

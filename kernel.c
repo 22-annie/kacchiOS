@@ -2,16 +2,233 @@
 #include "types.h"
 #include "serial.h"
 #include "string.h"
+#include "memory.h"
+
+extern uint32_t __kernel_end;
+extern uint32_t multiboot_magic;
+extern uint32_t multiboot_info_ptr;
 
 #define MAX_INPUT 128
 
+typedef struct {
+    uint32_t flags;
+    uint32_t mem_lower;
+    uint32_t mem_upper;
+    uint32_t boot_device;
+    uint32_t cmdline;
+    uint32_t mods_count;
+    uint32_t mods_addr;
+    uint32_t syms[4];
+    uint32_t mmap_length;
+    uint32_t mmap_addr;
+} multiboot_info_t;
+
+typedef struct {
+    uint32_t size;
+    uint32_t addr_low;
+    uint32_t addr_high;
+    uint32_t len_low;
+    uint32_t len_high;
+    uint32_t type;
+} __attribute__((packed)) multiboot_mmap_entry_t;
+
+void print_number(uint32_t num) {
+    if (num >= 10) {
+        print_number(num / 10);
+    }
+    serial_putc('0' + (num % 10));
+}
+
+void print_hex(uint32_t num) {
+    const char *digits = "0123456789ABCDEF";
+    serial_puts("0x");
+    for (int i = 28; i >= 0; i -= 4) {
+        serial_putc(digits[(num >> i) & 0xF]);
+    }
+}
+
+void print_memory_map(multiboot_info_t *mbi) {
+    uint32_t current = mbi->mmap_addr;
+    uint32_t end     = mbi->mmap_addr + mbi->mmap_length;
+    uint32_t index   = 0;
+
+    while (current < end) {
+
+        if (end < mbi->mmap_addr || end - current < 4) {
+    serial_puts("Invalid memory map entry!\n");
+    return;
+}
+        multiboot_mmap_entry_t *entry = (multiboot_mmap_entry_t *)current;
+
+        serial_puts("Entry ");
+        print_number(index);
+        serial_puts(": type=");
+        print_number(entry->type);
+        serial_puts(" addr=");
+        print_hex(entry->addr_low);
+        serial_puts(" len=");
+        print_hex(entry->len_low);
+
+        if (entry->type == 1)
+            serial_puts("  [USABLE]");
+        else
+            serial_puts("  [RESERVED]");
+
+        serial_puts("\n");
+
+
+        current += entry->size + 4;
+        index++;
+    }
+}
+
+
 void kmain(void) {
+    multiboot_info_t *mbi;
+
     char input[MAX_INPUT];
     int pos = 0;
-    
+
+    void *test_block;
+void *test_stack;
+
+void *zero_test;
+
+void *test_block2;
+
+void *large_test;
+uint32_t count = 0;
+
+uint32_t current;
+uint32_t map_end;
+uint32_t region_start;
+uint32_t region_end;
+
     /* Initialize hardware */
-    serial_init();
-    
+       serial_init();
+
+    if (multiboot_magic != 0x2BADB002) {
+        serial_puts("Invalid Multiboot magic!\n");
+    }
+    else {
+        mbi = (multiboot_info_t *)multiboot_info_ptr;
+
+        serial_puts("Multiboot information received!\n");
+
+        serial_puts("Multiboot flags: ");
+print_number(mbi->flags);
+serial_puts("\n");
+
+
+
+    if (mbi->flags & (1 << 6)) {
+    serial_puts("Memory map is available!\n");
+    print_memory_map(mbi);
+
+    current = mbi->mmap_addr;
+    map_end = mbi->mmap_addr + mbi->mmap_length;
+
+    while (current < map_end) {
+
+        multiboot_mmap_entry_t *entry =
+            (multiboot_mmap_entry_t *)current;
+
+            if (entry->size < 20 || entry->size > map_end - current - 4) {
+    serial_puts("Invalid memory map entry!\n");
+    return;
+      }
+
+            if (entry->type == 1 &&
+    entry->addr_high == 0 &&
+    entry->len_high == 0) {
+
+    region_start = entry->addr_low;
+    region_end = region_start + entry->len_low;
+
+    if (region_start <= (uint32_t)&__kernel_end &&
+    (uint32_t)&__kernel_end < region_end) {
+
+    serial_puts("Suitable memory region found!\n");
+    print_hex(region_start);
+    serial_puts(" to ");
+    print_hex(region_end);
+    serial_puts("\n");
+
+    memory_init((uint32_t)&__kernel_end, region_end);
+
+    serial_puts("Memory allocator initialized!\n");
+
+    test_block = kmalloc(100);
+
+if (test_block != NULL)
+    serial_puts("kmalloc test: SUCCESS\n");
+else
+    serial_puts("kmalloc test: FAILED\n");
+
+test_stack = allocate_stack(4096);
+
+if (test_stack != NULL)
+    serial_puts("Stack allocation test: SUCCESS\n");
+else
+    serial_puts("Stack allocation test: FAILED\n");
+
+
+zero_test = kmalloc(0);
+
+if (zero_test == NULL)
+    serial_puts("Zero-size allocation test: SUCCESS\n");
+else
+    serial_puts("Zero-size allocation test: FAILED\n");
+
+ test_block2 = kmalloc(200);
+
+if (test_block2 != NULL && test_block2 != test_block)
+    serial_puts("Repeated allocation test: SUCCESS\n");
+else
+    serial_puts("Repeated allocation test: FAILED\n");
+
+while ((large_test = kmalloc(1024 * 1024)) != NULL) {
+    count++;
+}
+
+serial_puts("Large allocations completed: ");
+print_number(count);
+serial_puts("\n");
+
+serial_puts("Memory exhaustion test: SUCCESS\n");
+}
+
+}
+
+        current += entry->size + 4;
+    }
+}
+else {
+    serial_puts("Memory map is unavailable!\n");
+}
+
+
+
+
+        if (mbi->flags & 1) {
+
+            serial_puts("Basic memory information is available.\n");
+
+             uint32_t total_memory_mb = (mbi->mem_upper / 1024) + 1;
+
+            serial_puts("Total RAM: ");
+print_number(total_memory_mb);
+serial_puts(" MB\n");
+
+
+
+
+        }
+        else {
+            serial_puts("Basic memory information is unavailable.\n");
+        }
+    }
+
     /* Print welcome message */
     serial_puts("\n");
     serial_puts("========================================\n");
@@ -19,16 +236,16 @@ void kmain(void) {
     serial_puts("========================================\n");
     serial_puts("Hello from kacchiOS!\n");
     serial_puts("Running null process...\n\n");
-    
+
     /* Main loop - the "null process" */
     while (1) {
         serial_puts("kacchiOS> ");
         pos = 0;
-        
+
         /* Read input line */
         while (1) {
             char c = serial_getc();
-            
+
             /* Handle Enter key */
             if (c == '\r' || c == '\n') {
                 input[pos] = '\0';
@@ -46,7 +263,7 @@ void kmain(void) {
                 serial_putc(c);  /* Echo character */
             }
         }
-        
+
         /* Echo back the input */
         if (pos > 0) {
             serial_puts("You typed: ");
@@ -54,7 +271,7 @@ void kmain(void) {
             serial_puts("\n");
         }
     }
-    
+
     /* Should never reach here */
     for (;;) {
         __asm__ volatile ("hlt");

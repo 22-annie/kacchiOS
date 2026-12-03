@@ -18,6 +18,10 @@ kacchiOS is a simple, bare-metal operating system built from scratch for educati
 - ✅ **Basic string utilities** - Essential string operations
 - ✅ **Clean, documented code** - Easy to understand and extend
 
+- ✅ **Memory Manager** - First-fit allocation with block splitting
+- ✅ **Multiboot Memory Map** - Detects usable RAM regions
+- ✅ **Stack allocation** - Allocates memory for kernel stacks
+
 ### Future Extensions (Student Assignments)
 
 Students will extend kacchiOS by implementing:
@@ -79,6 +83,8 @@ kacchiOS/
 ├── string.c        # String utility functions
 ├── string.h        # String utility interface
 ├── types.h         # Basic type definitions
+├── memory.c       # Memory allocation implementation
+├── memory.h       # Memory manager interface
 ├── io.h            # I/O port operations
 ├── link.ld         # Linker script
 ├── Makefile        # Build system
