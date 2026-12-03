@@ -3,6 +3,7 @@
 #include "serial.h"
 #include "string.h"
 #include "memory.h"
+#include "memory_test.h"
 
 extern uint32_t __kernel_end;
 extern uint32_t multiboot_magic;
@@ -157,6 +158,7 @@ serial_puts("\n");
     memory_init((uint32_t)&__kernel_end, region_end);
 
     serial_puts("Memory allocator initialized!\n");
+    memory_run_tests((uint32_t)&__kernel_end, region_end);
 
     test_block = kmalloc(100);
 
