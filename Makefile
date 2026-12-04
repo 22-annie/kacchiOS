@@ -1,14 +1,14 @@
 # Makefile for kacchiOS
-CC = gcc
-LD = ld
-AS = as
+CC = i686-elf-gcc
+LD = i686-elf-ld
+AS = i686-elf-as
 
 CFLAGS = -m32 -ffreestanding -O2 -Wall -Wextra -nostdinc \
          -fno-builtin -fno-stack-protector -I.
 ASFLAGS = --32
 LDFLAGS = -m elf_i386
 
-OBJS = boot.o kernel.o serial.o string.o memory.o memory_test.o
+OBJS = boot.o kernel.o serial.o string.o memory.o memory_test.o process.o process_test.o
 
 all: kernel.elf
 

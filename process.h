@@ -1,0 +1,69 @@
+#ifndef PROCESS_H
+#define PROCESS_H
+
+#include "types.h"
+
+#define MAX_PROCESSES 16
+#define PROCESS_NAME_MAX 32
+#define DEFAULT_STACK_SIZE 4096
+#define MIN_STACK_SIZE 256
+
+#define PID_NULL 0
+#define INIT_EFLAGS 0x00000002U
+
+#define PROC_OK 0
+#define PROC_ERR_INVALID -1
+#define PROC_ERR_FULL -2
+#define PROC_ERR_NOMEM -3
+#define PROC_ERR_NOT_FOUND -4
+#define PROC_ERR_PROTECTED -5
+
+typedef enum {
+    PROC_UNUSED = 0,
+    PROC_READY,
+    PROC_RUNNING,
+    PROC_BLOCKED,
+    PROC_TERMINATED
+} process_state_t;
+
+typedef struct {
+    uint32_t eax;
+    uint32_t ebx;
+    uint32_t ecx;
+    uint32_t edx;
+    uint32_t esi;
+    uint32_t edi;
+    uint32_t ebp;
+    uint32_t esp;
+    uint32_t eip;
+    uint32_t eflags;
+} cpu_context_t;
+
+typedef struct {
+    int pid;
+    char name[PROCESS_NAME_MAX];
+    process_state_t state;
+    uint32_t priority;
+    void *stack_base;
+    size_t stack_size;
+    uint32_t esp;
+    void (*entry_point)(void);
+    cpu_context_t context;
+} pcb_t;
+
+void process_init(void);
+
+int process_create_null(const char *name, void (*entry_point)(void), size_t stack_size);
+
+int process_create(const char *name, void (*entry_point)(void), size_t stack_size, uint32_t priority);
+
+int process_destroy(int pid);
+
+pcb_t* process_get(int pid);
+pcb_t* process_current(void);
+int process_set_current(int pid);
+int process_set_state(int pid, process_state_t new_state);
+uint32_t process_count(void);
+const char* process_state_name(process_state_t state);
+
+#endif
