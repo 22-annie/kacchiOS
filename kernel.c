@@ -4,6 +4,8 @@
 #include "string.h"
 #include "memory.h"
 #include "memory_test.h"
+#include "process.h"
+#include "process_test.h"
 
 extern uint32_t __kernel_end;
 extern uint32_t multiboot_magic;
@@ -84,11 +86,49 @@ void print_memory_map(multiboot_info_t *mbi) {
 }
 
 
-void kmain(void) {
-    multiboot_info_t *mbi;
-
+/* Null process (PID 0) - interactive serial echo loop */
+static void null_process(void) {
     char input[MAX_INPUT];
     int pos = 0;
+
+    while (1) {
+        serial_puts("kacchiOS> ");
+        pos = 0;
+
+        /* Read input line */
+        while (1) {
+            char c = serial_getc();
+
+            /* Handle Enter key */
+            if (c == '\r' || c == '\n') {
+                input[pos] = '\0';
+                serial_puts("\n");
+                break;
+            }
+            /* Handle Backspace */
+            else if ((c == '\b' || c == 0x7F) && pos > 0) {
+                pos--;
+                serial_puts("\b \b");  /* Erase character on screen */
+            }
+            /* Handle normal characters */
+            else if (c >= 32 && c < 127 && pos < MAX_INPUT - 1) {
+                input[pos++] = c;
+                serial_putc(c);  /* Echo character */
+            }
+        }
+
+        /* Echo back the input */
+        if (pos > 0) {
+            serial_puts("You typed: ");
+            serial_puts(input);
+            serial_puts("\n");
+        }
+    }
+}
+
+
+void kmain(void) {
+    multiboot_info_t *mbi;
 
     void *test_block;
 void *test_stack;
@@ -104,6 +144,7 @@ uint32_t current;
 uint32_t map_end;
 uint32_t region_start;
 uint32_t region_end;
+int heap_initialized = 0;
 
     /* Initialize hardware */
        serial_init();
@@ -146,9 +187,11 @@ serial_puts("\n");
     region_start = entry->addr_low;
     region_end = region_start + entry->len_low;
 
-    if (region_start <= (uint32_t)&__kernel_end &&
+    if (!heap_initialized &&
+    region_start <= (uint32_t)&__kernel_end &&
     (uint32_t)&__kernel_end < region_end) {
 
+    heap_initialized = 1;
     serial_puts("Suitable memory region found!\n");
     print_hex(region_start);
     serial_puts(" to ");
@@ -198,6 +241,22 @@ print_number(count);
 serial_puts("\n");
 
 serial_puts("Memory exhaustion test: SUCCESS\n");
+
+    /* Restore clean heap after inline smoke/exhaustion tests */
+    memory_init((uint32_t)&__kernel_end, region_end);
+    serial_puts("Heap restored after memory smoke tests.\n");
+
+    /* Initialize process management and run PCB unit tests */
+    process_init();
+    process_run_tests();
+
+    /* Register the Null Process (PID 0) PCB */
+    if (process_create_null("null", null_process, DEFAULT_STACK_SIZE) == PID_NULL) {
+        process_set_current(PID_NULL);
+        serial_puts("Null process PCB registered (PID 0, state=RUNNING).\n");
+    } else {
+        serial_puts("Null process PCB registration: FAILED\n");
+    }
 }
 
 }
@@ -239,40 +298,13 @@ serial_puts(" MB\n");
     serial_puts("Hello from kacchiOS!\n");
     serial_puts("Running null process...\n\n");
 
-    /* Main loop - the "null process" */
-    while (1) {
-        serial_puts("kacchiOS> ");
-        pos = 0;
-
-        /* Read input line */
-        while (1) {
-            char c = serial_getc();
-
-            /* Handle Enter key */
-            if (c == '\r' || c == '\n') {
-                input[pos] = '\0';
-                serial_puts("\n");
-                break;
-            }
-            /* Handle Backspace */
-            else if ((c == '\b' || c == 0x7F) && pos > 0) {
-                pos--;
-                serial_puts("\b \b");  /* Erase character on screen */
-            }
-            /* Handle normal characters */
-            else if (c >= 32 && c < 127 && pos < MAX_INPUT - 1) {
-                input[pos++] = c;
-                serial_putc(c);  /* Echo character */
-            }
-        }
-
-        /* Echo back the input */
-        if (pos > 0) {
-            serial_puts("You typed: ");
-            serial_puts(input);
-            serial_puts("\n");
-        }
-    }
+    /*
+     * Enter the null process loop.
+     * Note: kacchiOS has no scheduler or context-switch assembly yet, so
+     * null_process() executes on the bootloader stack while PID 0's PCB and
+     * allocated process stack remain registered in the process table.
+     */
+    null_process();
 
     /* Should never reach here */
     for (;;) {
