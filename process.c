@@ -1,5 +1,6 @@
 #include "process.h"
 #include "memory.h"
+#include "serial.h"
 
 #define MAX_PID_VALUE 0x7FFFFFFF
 
@@ -61,8 +62,9 @@ static void copy_name(char *dst, const char *src, size_t max_len)
 
 static void process_exit_trampoline(void)
 {
+   
     if (current_pid > PID_NULL) {
-        process_set_state(current_pid, PROC_TERMINATED);
+        process_terminate(current_pid);
     }
 
     for (;;) {
@@ -458,5 +460,167 @@ const char* process_state_name(process_state_t state)
         case PROC_BLOCKED:    return "BLOCKED";
         case PROC_TERMINATED: return "TERMINATED";
         default:              return "UNKNOWN";
+    }
+}
+
+
+int process_terminate(int pid)
+{
+    pcb_t *pcb;
+    int rc;
+
+    if (!process_mgr_initialized || pid < 0) {
+        return PROC_ERR_INVALID;
+    }
+
+    if (pid == PID_NULL) {
+        return PROC_ERR_PROTECTED;
+    }
+
+    pcb = process_get(pid);
+    if (pcb == NULL) {
+        return PROC_ERR_NOT_FOUND;
+    }
+
+    if (pcb->state != PROC_TERMINATED) {
+        rc = process_set_state(pid, PROC_TERMINATED);
+        if (rc != PROC_OK) {
+            return rc;
+        }
+    }
+
+    rc = process_destroy(pid);
+    if (rc == PROC_ERR_PROTECTED) {
+        return PROC_OK;   
+    }
+
+    return rc;
+}
+
+
+int process_reap_terminated(void)
+{
+    int reaped = 0;
+
+    if (!process_mgr_initialized) {
+        return 0;
+    }
+
+    for (int i = 0; i < MAX_PROCESSES; i++) {
+        if (pcb_table[i].state == PROC_TERMINATED) {
+            if (process_destroy(pcb_table[i].pid) == PROC_OK) {
+                reaped++;
+            }
+        }
+    }
+
+    return reaped;
+}
+
+int process_block(int pid)
+{
+    return process_set_state(pid, PROC_BLOCKED);
+}
+
+
+int process_unblock(int pid)
+{
+    pcb_t *pcb = process_get(pid);
+
+    if (pcb == NULL) {
+        return PROC_ERR_NOT_FOUND;
+    }
+
+    if (pcb->state != PROC_BLOCKED) {
+        return PROC_ERR_INVALID;
+    }
+
+    return process_set_state(pid, PROC_READY);
+}
+
+int process_get_current_pid(void)
+{
+    pcb_t *pcb = process_current();
+
+    return (pcb != NULL) ? pcb->pid : -1;
+}
+
+int process_get_state(int pid)
+{
+    pcb_t *pcb = process_get(pid);
+
+    if (pcb == NULL) {
+        return PROC_ERR_NOT_FOUND;
+    }
+
+    return (int)pcb->state;
+}
+
+const char* process_get_name(int pid)
+{
+    pcb_t *pcb = process_get(pid);
+
+    return (pcb != NULL) ? pcb->name : NULL;
+}
+
+int process_get_priority(int pid, uint32_t *out)
+{
+    pcb_t *pcb;
+
+    if (out == NULL) {
+        return PROC_ERR_INVALID;
+    }
+
+    pcb = process_get(pid);
+    if (pcb == NULL) {
+        return PROC_ERR_NOT_FOUND;
+    }
+
+    *out = pcb->priority;
+    return PROC_OK;
+}
+
+uint32_t process_count_by_state(process_state_t state)
+{
+    uint32_t count = 0;
+
+    if (!process_mgr_initialized) {
+        return 0;
+    }
+
+    for (int i = 0; i < MAX_PROCESSES; i++) {
+        if (pcb_table[i].state != PROC_UNUSED && pcb_table[i].state == state) {
+            count++;
+        }
+    }
+
+    return count;
+}
+
+static void dump_uint(uint32_t n)
+{
+    if (n >= 10) {
+        dump_uint(n / 10);
+    }
+    serial_putc('0' + (n % 10));
+}
+
+void process_dump(void)
+{
+    serial_puts("PID  NAME                  STATE       PRIO\n");
+
+    for (int i = 0; i < MAX_PROCESSES; i++) {
+        if (pcb_table[i].state == PROC_UNUSED) {
+            continue;
+        }
+
+        dump_uint((uint32_t)pcb_table[i].pid);
+        serial_puts("    ");
+        serial_puts(pcb_table[i].name);
+        serial_puts("    ");
+        serial_puts(process_state_name(pcb_table[i].state));
+        serial_puts("    ");
+        dump_uint(pcb_table[i].priority);
+        serial_puts("\n");
     }
 }

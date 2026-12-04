@@ -481,6 +481,115 @@ static void test_set_current_validation(void)
     check("set_cur: heap restored", memory_free_bytes() == before);
 }
 
+/* Test process_terminate(): frees PCB + owned memory, rejects bad PIDs */
+static void test_terminate(void)
+{
+    uint32_t before = memory_free_bytes();
+    uint32_t count_before = process_count();
+    int p1 = process_create("term_ready", dummy_entry_a, DEFAULT_STACK_SIZE, 1);
+    int p2 = process_create("term_blk", dummy_entry_b, DEFAULT_STACK_SIZE, 1);
+    void *extra = (p1 >= 1) ? kmalloc_owned(512, p1) : NULL;
+
+    check("terminate: READY process with extra owned block allocated",
+          p1 >= 1 && p2 >= 1 && extra != NULL && memory_free_bytes() < before);
+
+    check("terminate: READY process terminated, PCB gone",
+          process_terminate(p1) == PROC_OK && process_get(p1) == NULL);
+
+    process_set_current(p2);
+    process_block(p2);
+    check("terminate: BLOCKED process terminated, PCB gone",
+          process_get_state(p2) == PROC_BLOCKED &&
+          process_terminate(p2) == PROC_OK && process_get(p2) == NULL);
+
+    check("terminate: heap and process count restored",
+          memory_free_bytes() == before && process_count() == count_before);
+
+    check("terminate: PID 0 protected",
+          process_terminate(PID_NULL) == PROC_ERR_PROTECTED);
+    check("terminate: negative PID invalid",
+          process_terminate(-1) == PROC_ERR_INVALID);
+    check("terminate: unknown PID not found",
+          process_terminate(9999) == PROC_ERR_NOT_FOUND);
+    check("terminate: second terminate returns NOT_FOUND",
+          process_terminate(p1) == PROC_ERR_NOT_FOUND);
+}
+
+/* Terminating the current process must hand the CPU back to PID 0 */
+static void test_terminate_current(int null_already_existed)
+{
+    uint32_t before = memory_free_bytes();
+    pcb_t *pcb0;
+    int p;
+
+    if (!null_already_existed) {
+        process_create_null("null", dummy_entry_a, DEFAULT_STACK_SIZE);
+        process_set_current(PID_NULL);
+    }
+
+    pcb0 = process_get(PID_NULL);
+    p = process_create("term_cur", dummy_entry_a, DEFAULT_STACK_SIZE, 1);
+    process_set_current(p);
+
+    check("terminate_cur: current terminated, PID 0 becomes RUNNING",
+          process_terminate(p) == PROC_OK &&
+          process_get(p) == NULL &&
+          process_current() == pcb0 &&
+          pcb0 != NULL && pcb0->state == PROC_RUNNING);
+
+    if (!null_already_existed) {
+        process_init();
+    }
+
+    check("terminate_cur: heap restored", memory_free_bytes() == before);
+}
+
+static void test_reap_and_getters(void)
+{
+    uint32_t before = memory_free_bytes();
+    uint32_t ready_before = process_count_by_state(PROC_READY);
+    uint32_t term_before = process_count_by_state(PROC_TERMINATED);
+    uint32_t prio = 0;
+    int p1 = process_create("get_one", dummy_entry_a, DEFAULT_STACK_SIZE, 7);
+    int p2 = process_create("get_two", dummy_entry_b, DEFAULT_STACK_SIZE, 3);
+    int p3 = process_create("get_three", dummy_entry_a, DEFAULT_STACK_SIZE, 1);
+
+    check("getters: state, name and priority returned correctly",
+          process_get_state(p1) == PROC_READY &&
+          strcmp(process_get_name(p1), "get_one") == 0 &&
+          process_get_priority(p1, &prio) == PROC_OK && prio == 7U);
+    check("getters: invalid PID handled",
+          process_get_state(9999) == PROC_ERR_NOT_FOUND &&
+          process_get_name(9999) == NULL &&
+          process_get_priority(9999, &prio) == PROC_ERR_NOT_FOUND &&
+          process_get_priority(p1, NULL) == PROC_ERR_INVALID);
+    check("getters: count_by_state counts the new READY processes",
+          process_count_by_state(PROC_READY) == ready_before + 3U);
+
+    process_set_current(p3);
+    check("getters: current PID reported",
+          process_get_current_pid() == p3);
+    process_block(p3);
+    check("block: RUNNING -> BLOCKED and current cleared",
+          process_get_state(p3) == PROC_BLOCKED &&
+          process_get_current_pid() != p3);
+    check("unblock: BLOCKED -> READY, READY cannot be unblocked",
+          process_unblock(p3) == PROC_OK &&
+          process_get_state(p3) == PROC_READY &&
+          process_unblock(p3) == PROC_ERR_INVALID);
+
+    process_set_state(p1, PROC_TERMINATED);
+    process_set_state(p2, PROC_TERMINATED);
+    check("reap: two TERMINATED zombies counted",
+          process_count_by_state(PROC_TERMINATED) == term_before + 2U);
+    check("reap: reap_terminated frees them",
+          process_reap_terminated() == (int)(term_before + 2U) &&
+          process_get(p1) == NULL && process_get(p2) == NULL);
+
+    process_destroy(p3);
+    check("reap: heap restored", memory_free_bytes() == before);
+}
+
 void process_run_tests(void)
 {
     int null_existed = (process_get(PID_NULL) != NULL);
@@ -505,6 +614,9 @@ void process_run_tests(void)
     test_capacity_and_reuse();
     test_memory_reclaim();
     test_oom_rollback();
+    test_terminate();
+    test_terminate_current(null_existed);
+    test_reap_and_getters();
 
     check("cleanup: process count and heap restored",
           process_count() == before_count && memory_free_bytes() == before_bytes);

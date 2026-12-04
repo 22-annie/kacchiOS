@@ -17,6 +17,7 @@
 #define PROC_ERR_NOMEM -3
 #define PROC_ERR_NOT_FOUND -4
 #define PROC_ERR_PROTECTED -5
+#define PROC_CURRENT PROC_RUNNING
 
 typedef enum {
     PROC_UNUSED = 0,
@@ -65,5 +66,16 @@ int process_set_current(int pid);
 int process_set_state(int pid, process_state_t new_state);
 uint32_t process_count(void);
 const char* process_state_name(process_state_t state);
+int         process_terminate(int pid);
+int         process_reap_terminated(void);
+int         process_block(int pid);
+int         process_unblock(int pid);
+
+int         process_get_current_pid(void);
+int         process_get_state(int pid);
+const char* process_get_name(int pid);
+int         process_get_priority(int pid, uint32_t *out);
+uint32_t    process_count_by_state(process_state_t state);
+void        process_dump(void);
 
 #endif
