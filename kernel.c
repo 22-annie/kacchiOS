@@ -6,6 +6,8 @@
 #include "memory_test.h"
 #include "process.h"
 #include "process_test.h"
+#include "scheduler.h"
+#include "scheduler_test.h"
 
 extern uint32_t __kernel_end;
 extern uint32_t multiboot_magic;
@@ -249,11 +251,18 @@ serial_puts("Memory exhaustion test: SUCCESS\n");
     /* Initialize process management and run PCB unit tests */
     process_init();
     process_run_tests();
+    scheduler_init();
+    serial_puts("CPU Scheduler initialized.\n");
 
     /* Register the Null Process (PID 0) PCB */
+    /* Register the Null Process (PID 0) PCB */
     if (process_create_null("null", null_process, DEFAULT_STACK_SIZE) == PID_NULL) {
-        process_set_current(PID_NULL);
-        serial_puts("Null process PCB registered (PID 0, state=RUNNING).\n");
+         process_set_current(PID_NULL);
+         serial_puts("Null process PCB registered (PID 0, state=RUNNING).\n");
+
+        /* Run CPU scheduler unit tests */
+        scheduler_run_tests();
+
     } else {
         serial_puts("Null process PCB registration: FAILED\n");
     }
