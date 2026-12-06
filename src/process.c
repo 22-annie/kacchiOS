@@ -1,5 +1,6 @@
 #include "process.h"
 #include "memory.h"
+#include "scheduler.h"
 #include "serial.h"
 
 #define MAX_PID_VALUE 0x7FFFFFFF
@@ -62,9 +63,14 @@ static void copy_name(char *dst, const char *src, size_t max_len)
 
 static void process_exit_trampoline(void)
 {
-   
     if (current_pid > PID_NULL) {
-        process_terminate(current_pid);
+        int rc = process_terminate(current_pid);
+
+        if (rc != PROC_OK) {
+            serial_puts("Failed to terminate the exiting process.\n");
+        } else if (yield() != SCHEDULER_OK) {
+            serial_puts("Failed to schedule after process exit.\n");
+        }
     }
 
     for (;;) {
@@ -482,6 +488,16 @@ int process_terminate(int pid)
         return PROC_ERR_NOT_FOUND;
     }
 
+    if (is_executing_on_stack(pcb)) {
+        if (pcb->state != PROC_TERMINATED &&
+            !is_valid_state_transition(pid, pcb->state, PROC_TERMINATED)) {
+            return PROC_ERR_INVALID;
+        }
+
+        pcb->state = PROC_TERMINATED;
+        return PROC_OK;
+    }
+
     if (pcb->state != PROC_TERMINATED) {
         rc = process_set_state(pid, PROC_TERMINATED);
         if (rc != PROC_OK) {
@@ -536,6 +552,32 @@ int process_unblock(int pid)
     }
 
     return process_set_state(pid, PROC_READY);
+}
+
+/*
+ * Block the CURRENT process on itself (used by ipc_receive).
+ * Unlike process_block(), this does NOT hand "current" to the null process:
+ * the caller must call yield() right after, and yield() needs current to
+ * still point at this PCB so ctxsw() saves the stack into the right PCB.
+ */
+int process_block_current(void)
+{
+    pcb_t *pcb = process_current();
+
+    if (pcb == NULL) {
+        return PROC_ERR_NOT_FOUND;
+    }
+
+    if (pcb->pid == PID_NULL) {
+        return PROC_ERR_PROTECTED;     /* the null process must never block */
+    }
+
+    if (pcb->state != PROC_RUNNING) {
+        return PROC_ERR_INVALID;
+    }
+
+    pcb->state = PROC_BLOCKED;
+    return PROC_OK;
 }
 
 int process_get_current_pid(void)
@@ -605,9 +647,37 @@ static void dump_uint(uint32_t n)
     serial_putc('0' + (n % 10));
 }
 
+/* Print s, then spaces up to width columns. */
+static void dump_padded(const char *s, uint32_t width)
+{
+    uint32_t len = 0;
+
+    while (s[len] != '\0') {
+        serial_putc(s[len]);
+        len++;
+    }
+
+    while (len < width) {
+        serial_putc(' ');
+        len++;
+    }
+}
+
+static uint32_t digit_count(uint32_t n)
+{
+    uint32_t digits = 1;
+
+    while (n >= 10) {
+        n /= 10;
+        digits++;
+    }
+
+    return digits;
+}
+
 void process_dump(void)
 {
-    serial_puts("PID  NAME                  STATE       PRIO\n");
+    serial_puts("PID   NAME                STATE       PRIO  STACK\n");
 
     for (int i = 0; i < MAX_PROCESSES; i++) {
         if (pcb_table[i].state == PROC_UNUSED) {
@@ -615,12 +685,19 @@ void process_dump(void)
         }
 
         dump_uint((uint32_t)pcb_table[i].pid);
-        serial_puts("    ");
-        serial_puts(pcb_table[i].name);
-        serial_puts("    ");
-        serial_puts(process_state_name(pcb_table[i].state));
-        serial_puts("    ");
+        for (uint32_t pad = digit_count((uint32_t)pcb_table[i].pid); pad < 6; pad++) {
+            serial_putc(' ');
+        }
+
+        dump_padded(pcb_table[i].name, 20);
+        dump_padded(process_state_name(pcb_table[i].state), 12);
+
         dump_uint(pcb_table[i].priority);
+        for (uint32_t pad = digit_count(pcb_table[i].priority); pad < 6; pad++) {
+            serial_putc(' ');
+        }
+
+        dump_uint((uint32_t)pcb_table[i].stack_size);
         serial_puts("\n");
     }
 }
