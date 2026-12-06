@@ -50,7 +50,23 @@ typedef struct {
     uint32_t esp;
     void (*entry_point)(void);
     cpu_context_t context;
+
+    /* IPC mailbox (one message slot per process).
+       Keep these AFTER esp so ctxsw.S's PCB_ESP_OFFSET stays valid. */
+    uint32_t msg;          /* message value waiting to be received */
+    int      has_msg;      /* 1 = msg holds an unread message */
+    int      msg_sender;   /* PID of the process that sent msg */
+    int      waiting_msg;  /* 1 = BLOCKED inside ipc_receive() */
 } pcb_t;
+
+/* ctxsw.S reads/writes pcb->esp at this byte offset. */
+#define PCB_ESP_OFFSET 52
+
+/* Compile-time check: build fails if pcb_t layout and ctxsw.S disagree. */
+typedef char pcb_esp_offset_check[
+    (__builtin_offsetof(pcb_t, esp) == PCB_ESP_OFFSET) ? 1 : -1];
+
+void ctxsw(pcb_t *old_pcb, pcb_t *new_pcb);
 
 void process_init(void);
 
@@ -70,6 +86,7 @@ int         process_terminate(int pid);
 int         process_reap_terminated(void);
 int         process_block(int pid);
 int         process_unblock(int pid);
+int         process_block_current(void);
 
 int         process_get_current_pid(void);
 int         process_get_state(int pid);

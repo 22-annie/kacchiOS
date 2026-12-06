@@ -1,146 +1,122 @@
-# 🍚 kacchiOS
+# kacchiOS — Memory Manager, Process Manager & Scheduler
 
-A minimal, educational baremetal operating system designed for teaching OS fundamentals.
+CSE 3202 (Operating Systems Sessional) lab project, RUET, Session 2022-23.
+Team: `Series_XX_Section_X_Group_XX`
 
-[![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Build](https://img.shields.io/badge/build-passing-brightgreen.svg)]()
-[![Platform](https://img.shields.io/badge/platform-x86-lightgrey.svg)]()
+kacchiOS is a minimal 32-bit x86 bare-metal OS. Starting from the provided
+bootloader, serial driver and null process, we added a memory manager, a
+process manager, a scheduler with real context switching, and message-passing IPC.
 
-## 📖 Overview
-
-kacchiOS is a simple, bare-metal operating system built from scratch for educational purposes. It provides a clean foundation for students to learn operating system concepts by implementing core components themselves.
-
-### Current Features
-
-- ✅ **Multiboot-compliant bootloader** - Boots via GRUB/QEMU
-- ✅ **Serial I/O driver** (COM1) - Communication via serial port
-- ✅ **Null process** - Single process that reads and echoes input
-- ✅ **Basic string utilities** - Essential string operations
-- ✅ **Clean, documented code** - Easy to understand and extend
-
-- ✅ **Memory Manager** - First-fit allocation with block splitting
-- ✅ **Multiboot Memory Map** - Detects usable RAM regions
-- ✅ **Stack allocation** - Allocates memory for kernel stacks
-
-### Future Extensions (Student Assignments)
-
-Students will extend kacchiOS by implementing:
-- 📝 **Memory Manager**
-- 📝 **Process Manager**
-- 📝 **Scheduler**
-
-## 🚀 Quick Start
-
-### Prerequisites
+## Build and run
 
 ```bash
-# On Ubuntu/Debian
+# Ubuntu/Debian prerequisites
 sudo apt-get install build-essential qemu-system-x86 gcc-multilib
 
-# On Arch Linux
-sudo pacman -S base-devel qemu gcc-multilib
-
-# On macOS
-brew install qemu i686-elf-gcc
-```
-
-### Build and Run
-
-```bash
-# Clone the repository
-git clone https://github.com/yourusername/kacchiOS.git
-cd kacchiOS
-
-# Build the OS
+cd src
 make clean
-make
-
-# Run in QEMU
+make            # needs the i686-elf cross toolchain (see Makefile)
 make run
 ```
 
-You should see:
-```
-========================================
-    kacchiOS - Minimal Baremetal OS
-========================================
-Hello from kacchiOS!
-Running null process...
+Without a cross compiler, the host toolchain works too:
 
-kacchiOS> 
+```bash
+make CC=gcc LD=ld AS=as
+make run
 ```
 
-Type something and press Enter - it will echo back!
+On boot the kernel runs every test suite, then a scheduling + IPC demo, and
+finally drops into the null-process shell:
 
-## 📁 Project Structure
+| Command     | Description                                   |
+|-------------|-----------------------------------------------|
+| `help`      | List commands                                 |
+| `ps`        | Show the process table                        |
+| `mem`       | Show free heap memory                         |
+| `sched`     | Show time quantum and ready queue with aging  |
+| `quantum N` | Set the time quantum to N ticks               |
+| `demo`      | Run the scheduling + IPC demo again           |
+
+## Components
+
+### Memory manager (`memory.c`, `memory.h`)
+- Heap is built on the usable RAM region found in the Multiboot memory map.
+- First-fit allocation with block splitting (`kmalloc`).
+- Stack allocation/deallocation (`allocate_stack`, `free_stack`).
+- Heap deallocation (`kfree`) with double-free and invalid-pointer detection.
+- Coalescing of neighbouring free blocks to reduce fragmentation.
+- Ownership tracking: `kmalloc_owned` + `memory_free_process` free all memory
+  of a process when it terminates.
+
+### Process manager (`process.c`, `process.h`)
+- Process table of 16 PCBs (`pcb_t`): PID, name, state, priority, stack,
+  saved stack pointer, CPU context and IPC mailbox.
+- States: `READY`, `RUNNING` (= CURRENT), `BLOCKED`, `TERMINATED`, with a
+  validated state-transition table.
+- Process creation builds an initial stack frame so a new process starts at
+  its entry function the first time it is switched to.
+- Termination: a process that returns from its entry function goes through
+  `process_exit_trampoline` → TERMINATED → `yield()`; it is reaped (stack and
+  PCB freed) by the next process, since a process cannot free the stack it is
+  running on.
+- Utilities: `process_get_name`, `process_get_state`, `process_get_priority`,
+  `process_count_by_state`, `process_dump`, ...
+
+### Scheduler (`scheduler.c`, `scheduler.h`, `ctxsw.S`)
+- **Policy:** priority scheduling with Round Robin among equal priorities.
+  The READY process with the highest *effective* priority runs next; ties go
+  to the one that has waited longest (FIFO).
+- **Aging:** every scheduling round a process waits adds to its age; each
+  `SCHEDULER_AGING_LIMIT` (3) rounds raise its effective priority by 1, so
+  low-priority processes cannot starve. The boost resets when it runs.
+- **Configurable time quantum:** `scheduler_set_time_quantum()` / shell
+  command `quantum N`. `scheduler_run_tick()` counts ticks for the running
+  process and switches when the quantum is used up.
+- **Context switch:** `ctxsw.S` saves EFLAGS and callee-saved registers on the
+  old stack, stores `esp` in the old PCB, loads `esp` from the new PCB and
+  restores the new process's registers. `PCB_ESP_OFFSET` is checked against
+  `pcb_t` at compile time.
+- Scheduling is cooperative (`yield()`, `scheduler_run_tick()`); there is no
+  hardware timer interrupt.
+
+### IPC (`ipc.c`, `ipc.h`)
+- One-slot mailbox per process (XINU style).
+- `ipc_send(pid, msg)` never blocks; fails with `IPC_ERR_FULL` if the
+  receiver has an unread message.
+- `ipc_receive()` blocks the caller (`BLOCKED`) until a message arrives;
+  `ipc_send()` makes it `READY` and puts it back in the ready queue.
+- `ipc_try_receive()` is the non-blocking version.
+
+## Tests
+
+| Suite                | File               | Result              |
+|----------------------|--------------------|---------------------|
+| Memory manager       | `memory_test.c`    | 18 passed, 0 failed |
+| Process manager      | `process_test.c`   | 85 passed, 0 failed |
+| Scheduler + switch   | `scheduler_test.c` | 38 passed, 0 failed |
+| IPC                  | `ipc_test.c`       | 14 passed, 0 failed |
+
+## Project structure
 
 ```
-kacchiOS/
-├── boot.S          # Bootloader entry point (Assembly)
-├── kernel.c        # Main kernel (null process)
-├── serial.c        # Serial port driver (COM1)
-├── serial.h        # Serial driver interface
-├── string.c        # String utility functions
-├── string.h        # String utility interface
-├── types.h         # Basic type definitions
-├── memory.c       # Memory allocation implementation
-├── memory.h       # Memory manager interface
-├── io.h            # I/O port operations
-├── link.ld         # Linker script
-├── Makefile        # Build system
-└── README.md       # This file
+src/
+├── boot.S              Multiboot header and entry point
+├── ctxsw.S             Context switch (assembly)
+├── kernel.c            Kernel setup, demo processes, null-process shell
+├── memory.c/.h         Memory manager
+├── process.c/.h        Process manager
+├── scheduler.c/.h      Scheduler
+├── ipc.c/.h            Inter-process communication
+├── *_test.c/.h         Test suites
+├── serial.c/.h, io.h   Serial (COM1) driver
+├── string.c/.h, types.h
+├── link.ld             Linker script
+└── Makefile
+docs/   Checklist, project report, individual contributions
+video/  Demo video
 ```
 
-## 🛠️ Build System
+## License
 
-### Makefile Targets
-
-| Command | Description |
-|---------|-------------|
-| `make` or `make all` | Build kernel.elf |
-| `make run` | Run in QEMU (serial output only) |
-| `make run-vga` | Run in QEMU (with VGA window) |
-| `make debug` | Run in debug mode (GDB ready) |
-| `make clean` | Remove build artifacts |
-
-## 📚 Learning Resources
-
-### Recommended Reading
-
-- [XINU OS](https://xinu.cs.purdue.edu/) - Educational OS similar to kacchiOS
-- [OSDev Wiki](https://wiki.osdev.org/) - Comprehensive OS development guide
-- [The Little OS Book](https://littleosbook.github.io/) - Practical OS development
-- [Operating Systems: Three Easy Pieces](https://pages.cs.wisc.edu/~remzi/OSTEP/) - OS concepts textbook
-
-### Related Topics
-
-- x86 Assembly Language
-- Memory Management
-- Process Scheduling
-- System Calls
-- Interrupt Handling
-
-## 🤝 Contributing
-
-Contributions are welcome! Please feel free to submit issues and pull requests.
-
-### Guidelines
-
-1. Keep code simple and educational
-2. Add comments explaining complex concepts
-3. Follow existing code style
-4. Test changes in QEMU before submitting
-
-## 📄 License
-
-This project is licensed under the MIT License.
-
-## 👨‍🏫 About
-
-kacchiOS was created as an educational tool for teaching operating system concepts. It provides a minimal, working foundation that students can extend to learn core OS principles through hands-on implementation.
-
-## 🙏 Acknowledgments
-
-- Inspired by XINU OS
-- Built with guidance from OSDev community
-- Thanks to all students who have contributed
+MIT (see `LICENSE`).

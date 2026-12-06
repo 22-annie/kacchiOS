@@ -8,7 +8,8 @@ CFLAGS = -m32 -ffreestanding -O2 -Wall -Wextra -nostdinc \
 ASFLAGS = --32
 LDFLAGS = -m elf_i386
 
-OBJS = boot.o kernel.o serial.o string.o memory.o memory_test.o process.o process_test.o scheduler.o scheduler_test.o
+OBJS = boot.o ctxsw.o kernel.o serial.o string.o memory.o memory_test.o \
+       process.o process_test.o scheduler.o scheduler_test.o ipc.o ipc_test.o
 all: kernel.elf
 
 kernel.elf: $(OBJS)
